@@ -46,7 +46,7 @@ import java.util.Set;
 
 public class MainActivity extends Activity implements ScanSession.Observer {
     private static final int REQ_SAVE = 10;
-    private static final String F_ALL = "all", F_ONLINE = "online", F_FAV = "fav", F_NEW = "new";
+    private static final String F_ALL = "all", F_ONLINE = "online", F_FAV = "fav", F_NEW = "new", F_RISK = "risk";
 
     private ScanSession session;
     private EditText rangeInput;
@@ -298,7 +298,7 @@ public class MainActivity extends Activity implements ScanSession.Observer {
                                     .setPositiveButton("OK", null).show();
                             return;
                         }
-                        if (filter.equals(F_FAV) || filter.equals(F_NEW)) filter = F_ALL;
+                        if (filter.equals(F_FAV) || filter.equals(F_NEW) || filter.equals(F_RISK)) filter = F_ALL;
                         session.start(spec, t, ifaceFor(t.get(0)));
                         onScanChanged();
                     }
@@ -321,11 +321,12 @@ public class MainActivity extends Activity implements ScanSession.Observer {
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         List<Device> all = session.snapshot();
-        int online = 0, fresh = 0, favs = 0;
+        int online = 0, fresh = 0, favs = 0, risks = 0;
         for (Device d : all) {
             if (d.alive) online++;
             if (d.isNew) fresh++;
             if (d.favorite) favs++;
+            synchronized (d) { if (!d.findings.isEmpty()) risks++; }
         }
         if (running) {
             progress.setVisibility(View.VISIBLE);
@@ -345,21 +346,23 @@ public class MainActivity extends Activity implements ScanSession.Observer {
                 status.setText("Ready. Tap Scan to find every device on the network.");
             }
         }
-        buildFilterChips(all.size(), online, favs, fresh);
+        buildFilterChips(all.size(), online, favs, fresh, risks);
         adapter.setItems(filtered(all));
         if (running) empty.setText("Scanning…");
         else if (!query.isEmpty()) empty.setText("No devices match \"" + query + "\"");
         else if (filter.equals(F_FAV)) empty.setText("No favorites yet.\nOpen a device and tap the star to add it.");
         else if (filter.equals(F_NEW)) empty.setText("No new devices since the previous scan.");
+        else if (filter.equals(F_RISK)) empty.setText("No security findings. Run a security scan from the Security screen to check.");
         else empty.setText("Tap Scan to discover every device on your network: names, MAC addresses, manufacturers and open services.");
     }
 
-    private void buildFilterChips(int all, int online, int favs, int fresh) {
+    private void buildFilterChips(int all, int online, int favs, int fresh, int risks) {
         filterChips.removeAllViews();
         addFilterChip(F_ALL, "All " + all);
         addFilterChip(F_ONLINE, "Online " + online);
         addFilterChip(F_FAV, "★ Favorites");
         if (fresh > 0 || filter.equals(F_NEW)) addFilterChip(F_NEW, "New " + fresh);
+        if (risks > 0 || filter.equals(F_RISK)) addFilterChip(F_RISK, "⚠ Risks " + risks);
         if (!query.isEmpty()) {
             TextView q = Ui.chip(this, "✕  \"" + query + "\"", true);
             q.setOnClickListener(new View.OnClickListener() {
@@ -394,6 +397,7 @@ public class MainActivity extends Activity implements ScanSession.Observer {
             for (Device d : all) {
                 if (filter.equals(F_ONLINE) && !d.alive) continue;
                 if (filter.equals(F_NEW) && !d.isNew) continue;
+                if (filter.equals(F_RISK)) { synchronized (d) { if (d.findings.isEmpty()) continue; } }
                 out.add(d);
             }
         }
@@ -518,6 +522,9 @@ public class MainActivity extends Activity implements ScanSession.Observer {
             search.expandActionView();
             sv.setQuery(query, false);
         }
+        MenuItem sec = menu.add(0, 9, 0, "Security");
+        sec.setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
+        sec.setIcon(android.R.drawable.ic_menu_view);
         MenuItem tools = menu.add(0, 2, 0, "Tools");
         tools.setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
         menu.add(0, 3, 0, "Sort…");
@@ -541,6 +548,7 @@ public class MainActivity extends Activity implements ScanSession.Observer {
                 return true;
             case 7: startActivity(new Intent(this, SettingsActivity.class)); return true;
             case 8: about(); return true;
+            case 9: SecurityActivity.open(this); return true;
             default: return super.onOptionsItemSelected(item);
         }
     }

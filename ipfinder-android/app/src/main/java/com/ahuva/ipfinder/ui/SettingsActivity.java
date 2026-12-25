@@ -55,6 +55,16 @@ public class SettingsActivity extends Activity {
         text(c2, "service_ports", "Service ports", prefs.servicePorts());
         body.addView(c2, Ui.matchWrap());
 
+        body.addView(Ui.sectionTitle(this, "Security"));
+        LinearLayout cs = Ui.card(this);
+        toggle(cs, "security_scan", "Security scan during scans",
+                "Add TLS, SMBv1 and SNMP default-community checks to every scan (slower, more thorough)", prefs.securityScan());
+        toggle(cs, "cred_authorized", "Enable credential audit",
+                "Allow default-password testing (FTP/HTTP). Only enable for networks you're authorized to test — you'll still confirm before each run.", prefs.credAuditAuthorized());
+        number(cs, "cred_delay", "Credential audit delay (ms)", "Pause between login attempts (rate limit)", prefs.credDelayMs());
+        number(cs, "cred_max", "Max attempts per service", "Cap on default logins tried per service", prefs.credPerServiceMax());
+        body.addView(cs, Ui.matchWrap());
+
         body.addView(Ui.sectionTitle(this, "Appearance"));
         LinearLayout c3 = Ui.card(this);
         row(c3, "Theme", themeLabel(prefs.theme()), new Runnable() {

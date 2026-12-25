@@ -37,6 +37,7 @@ public class Scanner {
         public boolean reverseDns = true;
         public boolean httpInfo = true;
         public boolean scanServices = true;
+        public boolean securityScan = false; // active TLS/SMB/SNMP probing + risk analysis during the scan
         public boolean includeDead = false;
         public String selfIp;
         public String gatewayIp;
@@ -405,6 +406,8 @@ public class Scanner {
                 if (d.mac != null) d.vendor = cfg.oui.lookup(d.mac);
             }
             Classifier.classify(d);
+            d.addFindings(SecurityRules.analyze(d)); // passive, needs the final device type
+            if (cfg.securityScan) synchronized (d) { d.securityScanned = true; }
             emit(d);
         }
     }
@@ -493,7 +496,7 @@ public class Scanner {
                                 + (r.title != null ? " · " + r.title : "");
                         d.banners.put(p, summary);
                     }
-                } else if (Ports.isHttps(p)) {
+                } else if (Ports.isHttps(p) && !cfg.securityScan) {
                     tried++;
                     String cn = HttpProbe.tlsCertificateName(ip, p, 2000);
                     if (cn != null) synchronized (d) {
@@ -513,6 +516,41 @@ public class Scanner {
                 if (model != null && d.model == null) d.model = model;
                 String t = Ssdp.shortDeviceType(desc.deviceType);
                 if (t != null) d.services.add("upnp:" + t);
+            }
+        }
+        if (cfg.securityScan && !cancel.get()) securityProbe(d, ip, ports);
+    }
+
+    /** Active, opt-in security checks: TLS audit on HTTPS ports, SMBv1 on 445, SNMP default community on 161/udp. */
+    private void securityProbe(Device d, String ip, List<Integer> ports) {
+        int tls = 0;
+        for (int p : ports) {
+            if (cancel.get()) return;
+            if (Ports.isHttps(p) && tls < 3) {
+                tls++;
+                TlsAudit.Result tr = TlsAudit.audit(ip, p, 2500);
+                if (tr.connected || tr.subject != null) {
+                    synchronized (d) {
+                        d.banners.put(p, "TLS: " + tr.summary());
+                    }
+                    d.addFindings(TlsAudit.toFindings(tr, p));
+                }
+            }
+        }
+        if (ports.contains(445) && !cancel.get()) {
+            SmbProbe.Result sr = SmbProbe.audit(ip, 2000);
+            d.addFindings(SmbProbe.toFindings(sr));
+        }
+        if (!cancel.get()) {
+            // UDP; not in the TCP port list. Two most common communities during a scan (full list in the credential audit).
+            Snmp.Result snmp = Snmp.audit(ip, new String[]{"public", "private"}, 600);
+            if (snmp.responded) {
+                synchronized (d) {
+                    if (snmp.sysDescr != null && !snmp.sysDescr.isEmpty()) d.snmpSysDescr = snmp.sysDescr;
+                    d.banners.put(Snmp.PORT, "SNMP (" + snmp.community + "): " + (snmp.sysDescr != null ? snmp.sysDescr : "reachable"));
+                }
+                Finding f = Snmp.toFinding(snmp);
+                if (f != null) d.addFindings(java.util.Collections.singletonList(f));
             }
         }
     }

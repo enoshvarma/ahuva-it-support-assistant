@@ -1,10 +1,10 @@
 # Ahuva IP Finder (Android)
 
-A fast LAN scanner for Android, in the spirit of Advanced IP Scanner. It lists every device on your Wi-Fi,
-Ethernet, hotspot or VPN network with its name, IP, MAC address, manufacturer, device type and open services.
-You can then open each service in the right app.
+A fast LAN scanner **and network security auditor** for Android, in the spirit of Advanced IP Scanner. It lists every
+device on your Wi-Fi, Ethernet, hotspot or VPN network with its name, IP, MAC, manufacturer, device type and open
+services; flags security weaknesses with fix-it advice; and opens each service in the right app.
 
-**[Download APK](https://github.com/enoshvarma/ahuva-it-support-assistant/releases/download/ipfinder-latest/ahuva-ip-finder.apk)** · Android 5.0+ · about 0.7 MB · no ads, no tracking, no internet needed
+**[Download APK](https://github.com/enoshvarma/ahuva-it-support-assistant/releases/download/ipfinder-latest/ahuva-ip-finder.apk)** · Android 5.0+ · about 0.7 MB · no ads, no tracking, runs entirely on your phone
 
 ## Features
 
@@ -12,13 +12,27 @@ You can then open each service in the right app.
 |---|---|
 | Scan | Auto-detects your subnet (Wi-Fi, Ethernet, hotspot, USB tether, VPN). Accepts any range: `192.168.1.0/24`, `192.168.1.1-254`, `10.0.0.1-10.0.1.255`, `192.168.1.*`, lists or hostnames. A /24 finishes in about 5 s. |
 | Discovery | ICMP ping, TCP probes (finds hosts that block ping), NetBIOS, mDNS/Bonjour, UPnP/SSDP, reverse DNS, ARP |
-| Device info | Name, IP, MAC, manufacturer (IEEE OUI database, 40k vendors), model, device type, OS guess, workgroup, logged-on user, web page title, SSH/FTP banners, TLS certificate name |
+| Device info | Name, IP, MAC, manufacturer (IEEE OUI database, 40k vendors), model, device type, OS guess, workgroup, logged-on user, web page title, SSH/FTP banners, TLS certificate, SNMP sysDescr |
+| **Security audit** | Risk score + severity breakdown for the whole network. Flags exposed/legacy/unauthenticated services (Telnet, SMBv1, RDP, VNC, ADB, open Redis/Mongo/DBs, UPnP…), TLS problems (TLS 1.0/1.1, weak ciphers, expired/self-signed/short-key certs), and SNMP default community strings — **each with a plain-English fix.** |
+| **Credential audit** | *Authorized-use only, gated + rate-limited:* tests well-known factory default logins (admin/admin, etc.) against FTP and HTTP Basic-auth to find gear still on its default password. No SSH, no exploitation; you confirm authorization before each run. |
 | Services | Checks about 70 common ports on every host: HTTP(S), SSH, Telnet, RDP, VNC, SMB, FTP, RTSP, printers, databases, MQTT, Plex and more |
 | Open in apps | One tap opens a service in whichever installed app handles it: browser, SSH/Telnet client (Termius, JuiceSSH, ConnectBot), Microsoft Remote Desktop, VNC viewer, file manager (SMB/FTP), VLC (RTSP). "Open with…" and custom URIs cover anything else. |
-| Tools | Full port scanner (1-65535), ping, traceroute, Wake-on-LAN, DNS lookup, network info (SSID, signal, gateway, DNS, public IP), subnet calculator |
-| Organise | Favorites, rename, notes, NEW badge for devices not seen before, search, filters, sort, last scan saved |
-| Export | CSV (Excel), HTML report, JSON, plain text. Share them or save to a file. |
+| Tools | Full port scanner (1-65535), ping, **MTR** (traceroute + per-hop loss), traceroute, **SNMP** device query, DNS lookup, **DNS records** (A/AAAA/MX/NS/TXT/CNAME/SRV), Wake-on-LAN, network info (SSID, signal, gateway, DNS, public IP), subnet calculator |
+| Organise | Favorites, rename, notes, NEW badge for devices not seen before, **⚠ Risks filter**, search, filters, sort, last scan saved |
+| Export | Device list and **security report** as HTML, CSV (Excel), JSON or plain text. Share or save to a file. |
 | Look | Dark or light theme (or follow the system); phones, tablets, Chromebooks, any orientation |
+
+## Security auditing
+
+Open **Security** from the menu, or tap **Security check** on any device. A security scan adds active checks (TLS, SMBv1,
+SNMP default community) to normal discovery; passive rules flag risky services from what the scan already saw. Every
+finding has a severity (Critical → Info) and a remediation step, and you can export a full report.
+
+The **credential audit** is opt-in and for authorized networks only: it's hidden behind an acknowledgement in Settings
+and a confirmation before every run, is rate-limited with a per-service attempt cap, logs every attempt, and only tests
+FTP and HTTP Basic-auth with a short default-password list. It never attempts SSH and never exploits anything — it just
+tells you which device is still on its factory password, and how to fix it. Only run it on networks you own or are
+explicitly authorized to test.
 
 ## Android limits worth knowing
 

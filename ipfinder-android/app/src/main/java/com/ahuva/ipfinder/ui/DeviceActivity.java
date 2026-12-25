@@ -20,6 +20,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.ahuva.ipfinder.core.Classifier;
+import com.ahuva.ipfinder.core.CredentialAudit;
 import com.ahuva.ipfinder.core.Device;
 import com.ahuva.ipfinder.core.DeviceType;
 import com.ahuva.ipfinder.core.Exporter;
@@ -40,6 +41,8 @@ public class DeviceActivity extends Activity implements ScanSession.Observer {
     private Device d;
     private LinearLayout body;
     private volatile boolean busy;
+    private volatile boolean secBusy;
+    private final java.util.concurrent.atomic.AtomicBoolean credCancel = new java.util.concurrent.atomic.AtomicBoolean();
 
     public static void open(Context c, String ip) {
         c.startActivity(new Intent(c, DeviceActivity.class).putExtra("ip", ip));
@@ -101,6 +104,7 @@ public class DeviceActivity extends Activity implements ScanSession.Observer {
             header(name);
             actions();
             details();
+            security();
             services();
             notes();
         }
@@ -154,6 +158,11 @@ public class DeviceActivity extends Activity implements ScanSession.Observer {
         addAction(r, "Traceroute", false, new Runnable() {
             @Override public void run() {
                 ToolsActivity.open(DeviceActivity.this, ToolsActivity.TRACE, d.ip);
+            }
+        });
+        addAction(r, secBusy ? "Checking…" : "Security check", false, new Runnable() {
+            @Override public void run() {
+                securityCheck();
             }
         });
         if (d.mac != null) addAction(r, "Wake", false, new Runnable() {
@@ -292,6 +301,193 @@ public class DeviceActivity extends Activity implements ScanSession.Observer {
             c3.addView(Ui.text(this, d.banners.get(1900), 14, Ui.textPrimary(this), false));
             body.addView(c3, Ui.matchWrap());
         }
+    }
+
+    private void security() {
+        int n = d.findings.size();
+        body.addView(Ui.sectionTitle(this, "Security" + (n > 0 ? " (" + n + ")" : "")));
+        LinearLayout card = Ui.card(this);
+        if (n == 0) {
+            card.addView(Ui.text(this, d.securityScanned
+                    ? "No security issues found on this device."
+                    : "Not yet checked. Tap \"Security check\" above to test this device for exposed/legacy services, TLS and SMB weaknesses, and default SNMP/credentials.",
+                    14, Ui.textSecondary(this), false));
+        } else {
+            java.util.List<com.ahuva.ipfinder.core.Finding> fs = new java.util.ArrayList<>(d.findings);
+            for (int i = 0; i < fs.size(); i++) {
+                if (i > 0) card.addView(Ui.spacer(this, 8));
+                card.addView(findingView(fs.get(i)));
+            }
+        }
+        body.addView(card, Ui.matchWrap());
+
+        LinearLayout btns = Ui.row(this);
+        btns.setPadding(0, Ui.dp(this, 8), 0, 0);
+        Button cred = Ui.button(this, "Credential audit (authorized)", false);
+        cred.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                credentialAudit();
+            }
+        });
+        btns.addView(cred, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(this, 42)));
+        body.addView(btns, Ui.matchWrap());
+    }
+
+    private View findingView(com.ahuva.ipfinder.core.Finding f) {
+        LinearLayout col = Ui.column(this);
+        col.setBackground(Ui.round(Ui.surfaceAlt(this), Ui.dp(this, 10)));
+        int p = Ui.dp(this, 10);
+        col.setPadding(p, p, p, p);
+        LinearLayout top = Ui.row(this);
+        TextView sev = Ui.text(this, f.severity.label.toUpperCase(java.util.Locale.US), 11, 0xFFFFFFFF, true);
+        sev.setPadding(Ui.dp(this, 7), Ui.dp(this, 2), Ui.dp(this, 7), Ui.dp(this, 2));
+        sev.setBackground(Ui.round(f.severity.color, Ui.dp(this, 6)));
+        top.addView(sev);
+        top.addView(Ui.text(this, "  " + f.title + (f.port >= 0 ? "  :" + f.port : ""), 15, Ui.textPrimary(this), true));
+        col.addView(top);
+        if (!f.detail.isEmpty()) {
+            TextView dt = Ui.text(this, f.detail, 13, Ui.textSecondary(this), false);
+            dt.setPadding(0, Ui.dp(this, 4), 0, 0);
+            col.addView(dt);
+        }
+        if (!f.remediation.isEmpty()) {
+            TextView fix = Ui.text(this, "\u2713 Fix: " + f.remediation, 13, Ui.isLight(this) ? 0xFF1B7A43 : 0xFF57C98A, false);
+            fix.setPadding(0, Ui.dp(this, 5), 0, 0);
+            col.addView(fix);
+        }
+        return col;
+    }
+
+    /** Runs passive rules + active TLS/SMB/SNMP probes against this single device. */
+    private void securityCheck() {
+        if (secBusy) return;
+        secBusy = true;
+        render();
+        final Device dev = d;
+        final Prefs prefs = Prefs.get(this);
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    java.util.List<Integer> ports;
+                    synchronized (dev) { ports = new java.util.ArrayList<>(dev.openPorts); }
+                    if (ports.isEmpty()) {
+                        // No ports known yet — do a quick service scan first.
+                        try {
+                            java.net.InetAddress addr = java.net.InetAddress.getByName(dev.ip);
+                            int[] sp;
+                            try { sp = com.ahuva.ipfinder.core.Ports.parse(prefs.servicePorts()); }
+                            catch (IllegalArgumentException e) { sp = com.ahuva.ipfinder.core.Ports.parse(com.ahuva.ipfinder.core.Ports.DEFAULT_SERVICE_PORTS); }
+                            com.ahuva.ipfinder.core.TcpProbe.Result r = com.ahuva.ipfinder.core.TcpProbe.probe(addr, sp, 0, sp.length, 1500, null);
+                            synchronized (dev) { dev.openPorts.addAll(r.open); if (r.responded) dev.alive = true; ports = new java.util.ArrayList<>(dev.openPorts); }
+                        } catch (Exception ignored) { }
+                    }
+                    for (int pt : ports) {
+                        if (com.ahuva.ipfinder.core.Ports.isHttps(pt)) {
+                            com.ahuva.ipfinder.core.TlsAudit.Result tr = com.ahuva.ipfinder.core.TlsAudit.audit(dev.ip, pt, 2500);
+                            if (tr.connected || tr.subject != null) {
+                                synchronized (dev) { dev.banners.put(pt, "TLS: " + tr.summary()); }
+                                dev.addFindings(com.ahuva.ipfinder.core.TlsAudit.toFindings(tr, pt));
+                            }
+                        }
+                    }
+                    if (ports.contains(445)) {
+                        dev.addFindings(com.ahuva.ipfinder.core.SmbProbe.toFindings(com.ahuva.ipfinder.core.SmbProbe.audit(dev.ip, 2000)));
+                    }
+                    com.ahuva.ipfinder.core.Snmp.Result sn = com.ahuva.ipfinder.core.Snmp.audit(dev.ip, com.ahuva.ipfinder.core.Snmp.DEFAULT_COMMUNITIES, 700);
+                    if (sn.responded) {
+                        synchronized (dev) {
+                            if (sn.sysDescr != null && !sn.sysDescr.isEmpty()) dev.snmpSysDescr = sn.sysDescr;
+                            dev.banners.put(com.ahuva.ipfinder.core.Snmp.PORT, "SNMP (" + sn.community + "): " + (sn.sysDescr != null ? sn.sysDescr : "reachable"));
+                        }
+                        com.ahuva.ipfinder.core.Finding f = com.ahuva.ipfinder.core.Snmp.toFinding(sn);
+                        if (f != null) dev.addFindings(java.util.Collections.singletonList(f));
+                    }
+                    dev.addFindings(com.ahuva.ipfinder.core.SecurityRules.analyze(dev));
+                    synchronized (dev) { dev.securityScanned = true; }
+                } catch (Exception ignored) {
+                } finally {
+                    secBusy = false;
+                    ScanSession.get(DeviceActivity.this).userDataChanged();
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            if (!isFinishing()) render();
+                        }
+                    });
+                }
+            }
+        }).start();
+    }
+
+    private void credentialAudit() {
+        new AlertDialog.Builder(this)
+                .setTitle("Authorized testing only")
+                .setMessage("Only run this against devices you own or are explicitly authorized to test.\n\nIt will try a short list of well-known factory default logins (e.g. admin/admin) against FTP and HTTP login on " + d.ip + ". It is rate-limited and every attempt is logged. No SSH and no exploitation.\n\nProceed?")
+                .setPositiveButton("I'm authorized — run", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface dlg, int w) {
+                        Prefs.get(DeviceActivity.this).setBool("cred_authorized", true);
+                        runCredentialAudit();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void runCredentialAudit() {
+        final Device dev = d;
+        final Prefs prefs = Prefs.get(this);
+        credCancel.set(false);
+        final ScrollView sv = new ScrollView(this);
+        final TextView logv = Ui.mono(this, "", 12, Ui.textPrimary(this));
+        logv.setPadding(Ui.dp(this, 16), Ui.dp(this, 12), Ui.dp(this, 16), Ui.dp(this, 12));
+        logv.setTextIsSelectable(true);
+        sv.addView(logv);
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Credential audit · " + dev.ip)
+                .setView(sv)
+                .setNegativeButton("Stop", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d2, int w) {
+                        credCancel.set(true);
+                    }
+                })
+                .setPositiveButton("Close", null)
+                .create();
+        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override public void onDismiss(DialogInterface d2) {
+                credCancel.set(true);
+            }
+        });
+        dialog.show();
+        final CredentialAudit.Listener listener = new CredentialAudit.Listener() {
+            @Override public void onLog(final String line) {
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        logv.append(line + "\n");
+                        sv.post(new Runnable() { @Override public void run() { sv.fullScroll(View.FOCUS_DOWN); } });
+                    }
+                });
+            }
+            @Override public void onProgress(int done, int total) { }
+        };
+        new Thread(new Runnable() {
+            @Override public void run() {
+                java.util.List<Integer> ports;
+                synchronized (dev) { ports = new java.util.ArrayList<>(dev.openPorts); }
+                CredentialAudit.Options opt = new CredentialAudit.Options();
+                opt.delayMs = prefs.credDelayMs();
+                opt.perServiceMax = prefs.credPerServiceMax();
+                final java.util.List<com.ahuva.ipfinder.core.Finding> found = CredentialAudit.run(dev.ip, ports, opt, credCancel, listener);
+                if (!found.isEmpty()) {
+                    dev.addFindings(found);
+                    synchronized (dev) { dev.securityScanned = true; }
+                    ScanSession.get(DeviceActivity.this).userDataChanged();
+                }
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (!isFinishing()) render();
+                    }
+                });
+            }
+        }).start();
     }
 
     private void notes() {

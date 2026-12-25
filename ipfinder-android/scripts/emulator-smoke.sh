@@ -66,6 +66,10 @@ adb shell am start -W -n "$PKG/.ui.ToolsActivity" --es tool netinfo && dump tool
 adb shell am start -W -n "$PKG/.ui.ToolsActivity" --es tool subnet && dump tools-subnet 3
 adb shell am start -W -n "$PKG/.ui.ToolsActivity" --es tool wol && dump tools-wol 3
 adb shell am start -W -n "$PKG/.ui.ToolsActivity" --es tool trace --es host 10.0.2.2 && dump tools-trace 3
+adb shell am start -W -n "$PKG/.ui.ToolsActivity" --es tool mtr --es host 10.0.2.2 && dump tools-mtr 3
+adb shell am start -W -n "$PKG/.ui.ToolsActivity" --es tool snmp --es host 10.0.2.2 && dump tools-snmp 3
+adb shell am start -W -n "$PKG/.ui.ToolsActivity" --es tool dnsrec && dump tools-dnsrec 3
+adb shell am start -W -n "$PKG/.ui.SecurityActivity" && dump security 4
 adb shell am start -W -n "$PKG/.ui.SettingsActivity" && dump settings 3
 adb shell am start -W -n "$PKG/.ui.MainActivity" && dump main-again 3
 

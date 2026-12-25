@@ -5,9 +5,10 @@ import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Minimal DNS / mDNS message builder and parser (A, AAAA, PTR, SRV, TXT). */
+/** Minimal DNS / mDNS message builder and parser (A, AAAA, NS, CNAME, MX, PTR, SRV, TXT). */
 public final class DnsPacket {
-    public static final int TYPE_A = 1, TYPE_PTR = 12, TYPE_TXT = 16, TYPE_AAAA = 28, TYPE_SRV = 33, TYPE_ANY = 255;
+    public static final int TYPE_A = 1, TYPE_NS = 2, TYPE_CNAME = 5, TYPE_PTR = 12, TYPE_MX = 15,
+            TYPE_TXT = 16, TYPE_AAAA = 28, TYPE_SRV = 33, TYPE_ANY = 255;
     private static final Charset UTF8 = Charset.forName("UTF-8");
 
     private DnsPacket() {}
@@ -95,6 +96,30 @@ public final class DnsPacket {
                         r.port = u16(buf, rd + 4);
                         int[] p = {rd + 6};
                         r.data = readName(buf, len, p);
+                    }
+                    break;
+                }
+                case TYPE_AAAA:
+                    if (rdlen == 16) {
+                        StringBuilder sb = new StringBuilder();
+                        for (int j = 0; j < 16; j += 2) {
+                            if (j > 0) sb.append(':');
+                            sb.append(Integer.toHexString(((buf[rd + j] & 0xFF) << 8) | (buf[rd + j + 1] & 0xFF)));
+                        }
+                        r.data = sb.toString();
+                    }
+                    break;
+                case TYPE_NS:
+                case TYPE_CNAME: {
+                    int[] p = {rd};
+                    r.data = readName(buf, len, p);
+                    break;
+                }
+                case TYPE_MX: {
+                    if (rdlen >= 3) {
+                        int pref = u16(buf, rd);
+                        int[] p = {rd + 2};
+                        r.data = pref + " " + readName(buf, len, p);
                     }
                     break;
                 }

@@ -38,11 +38,14 @@ public class Device {
     public boolean isSelf;
     public boolean isNew;
     public long lastSeen;
+    public String snmpSysDescr;   // SNMP sysDescr.0 when readable
+    public boolean securityScanned; // a security audit has run on this device
 
     public final TreeSet<Integer> openPorts = new TreeSet<>();
     public final Map<Integer, String> banners = new LinkedHashMap<>();
     public final Set<String> services = new LinkedHashSet<>(); // mDNS service types, e.g. _ipp._tcp
     public final Set<String> sources = new LinkedHashSet<>();   // how we found it: ICMP, TCP, NetBIOS...
+    public final List<Finding> findings = new ArrayList<>();    // security findings, worst first
 
     // User data, merged in from the store.
     public String customName;
@@ -68,6 +71,32 @@ public class Device {
     public synchronized void setMacIfEmpty(String m) {
         String n = IpUtils.normalizeMac(m);
         if (n != null && mac == null) mac = n;
+    }
+
+    /** Adds findings, ignoring duplicates (same rule + port), then keeps the list sorted worst-first. */
+    public synchronized void addFindings(List<Finding> add) {
+        if (add == null || add.isEmpty()) return;
+        Set<String> seen = new LinkedHashSet<>();
+        for (Finding f : findings) seen.add(f.key());
+        for (Finding f : add) if (f != null && seen.add(f.key())) findings.add(f);
+        java.util.Collections.sort(findings, new java.util.Comparator<Finding>() {
+            @Override public int compare(Finding a, Finding b) {
+                return b.severity.rank - a.severity.rank;
+            }
+        });
+    }
+
+    public synchronized Severity worstSeverity() {
+        Severity s = null;
+        for (Finding f : findings) s = s == null ? f.severity : Severity.max(s, f.severity);
+        return s;
+    }
+
+    /** Count of findings at or above the given severity. */
+    public synchronized int findingCount(Severity atLeast) {
+        int n = 0;
+        for (Finding f : findings) if (f.severity.rank >= atLeast.rank) n++;
+        return n;
     }
 
     /** Stable key for favorites and names: MAC when it is a real (non-randomized) one, else IP. */
@@ -145,6 +174,12 @@ public class Device {
             o.put("banners", b);
             o.put("services", new JSONArray(services));
             o.put("sources", new JSONArray(sources));
+            put(o, "snmpSysDescr", snmpSysDescr);
+            if (!findings.isEmpty()) {
+                JSONArray fa = new JSONArray();
+                for (Finding f : findings) fa.put(f.toJson());
+                o.put("findings", fa);
+            }
         } catch (JSONException ignored) {
         }
         return o;
@@ -186,6 +221,21 @@ public class Device {
         if (s != null) for (int i = 0; i < s.length(); i++) d.services.add(s.optString(i));
         JSONArray src = o.optJSONArray("sources");
         if (src != null) for (int i = 0; i < src.length(); i++) d.sources.add(src.optString(i));
+        d.snmpSysDescr = opt(o, "snmpSysDescr");
+        JSONArray fa = o.optJSONArray("findings");
+        if (fa != null) {
+            List<Finding> fl = new ArrayList<>();
+            for (int i = 0; i < fa.length(); i++) {
+                JSONObject fo = fa.optJSONObject(i);
+                if (fo == null) continue;
+                Severity sev;
+                try { sev = Severity.valueOf(fo.optString("severity", "INFO")); } catch (IllegalArgumentException e) { sev = Severity.INFO; }
+                fl.add(new Finding(sev, fo.optString("category"), fo.optString("title"),
+                        opt(fo, "detail"), opt(fo, "remediation"), fo.optInt("port", -1)));
+            }
+            d.securityScanned = true;
+            d.addFindings(fl);
+        }
         return d;
     }
 

@@ -30,8 +30,13 @@ public final class Prefs {
     public boolean reverseDns() { return sp.getBoolean("rdns", true); }
     public boolean httpInfo() { return sp.getBoolean("http", true); }
     public boolean scanServices() { return sp.getBoolean("services", true); }
+    public boolean securityScan() { return sp.getBoolean("security_scan", false); }
     public boolean includeDead() { return sp.getBoolean("dead", false); }
     public boolean keepScreenOn() { return sp.getBoolean("screen_on", true); }
+    /** Whether the user has acknowledged they are authorized to run active credential audits. */
+    public boolean credAuditAuthorized() { return sp.getBoolean("cred_authorized", false); }
+    public int credDelayMs() { return clamp(sp.getInt("cred_delay", 350), 0, 5000); }
+    public int credPerServiceMax() { return clamp(sp.getInt("cred_max", 24), 1, 200); }
     public String theme() { return sp.getString("theme", "system"); }
     public String lastRange() { return sp.getString("last_range", null); }
     public String sort() { return sp.getString("sort", "ip"); }
@@ -62,6 +67,7 @@ public final class Prefs {
         c.reverseDns = reverseDns();
         c.httpInfo = httpInfo();
         c.scanServices = scanServices();
+        c.securityScan = securityScan();
         c.includeDead = includeDead();
     }
 

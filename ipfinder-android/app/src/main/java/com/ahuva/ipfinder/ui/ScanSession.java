@@ -125,13 +125,24 @@ public final class ScanSession {
         for (Observer o : observers) o.onScanChanged();
     }
 
-    /** @param targets already parsed with {@link IpUtils#parseTargets} (off the UI thread: it may resolve hostnames) */
     public void start(String spec, List<Long> targets, NetInfo.Iface iface) {
+        start(spec, targets, iface, false);
+    }
+
+    /**
+     * @param targets already parsed with {@link IpUtils#parseTargets} (off the UI thread: it may resolve hostnames)
+     * @param forceSecurity run the active security probes this scan regardless of the saved setting
+     */
+    public volatile boolean lastWasSecurity;
+
+    public void start(String spec, List<Long> targets, NetInfo.Iface iface, boolean forceSecurity) {
         if (running) return;
         final Prefs prefs = Prefs.get(app);
         final Scanner.Config cfg = new Scanner.Config();
         cfg.targets = targets;
         prefs.applyTo(cfg);
+        if (forceSecurity) cfg.securityScan = true;
+        lastWasSecurity = cfg.securityScan;
         if (iface != null) {
             cfg.selfIp = iface.ip;
             cfg.gatewayIp = iface.gateway;

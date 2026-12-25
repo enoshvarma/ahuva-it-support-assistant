@@ -46,10 +46,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /** Ping, traceroute, port scanner, Wake-on-LAN, DNS lookup, network info and subnet calculator. */
 public class ToolsActivity extends Activity {
-    public static final String PING = "ping", TRACE = "trace", PORTS = "ports", WOL = "wol", DNS = "dns", NETINFO = "netinfo", SUBNET = "subnet";
+    public static final String PING = "ping", TRACE = "trace", MTR = "mtr", PORTS = "ports", WOL = "wol",
+            DNS = "dns", DNSREC = "dnsrec", SNMPTOOL = "snmp", NETINFO = "netinfo", SUBNET = "subnet";
     private static final String[][] TOOLS = {
-            {PING, "Ping"}, {TRACE, "Traceroute"}, {PORTS, "Port scan"}, {WOL, "Wake-on-LAN"},
-            {DNS, "DNS lookup"}, {NETINFO, "Network info"}, {SUBNET, "Subnet calc"}};
+            {PING, "Ping"}, {MTR, "MTR"}, {TRACE, "Traceroute"}, {PORTS, "Port scan"}, {SNMPTOOL, "SNMP"},
+            {DNS, "DNS lookup"}, {DNSREC, "DNS records"}, {WOL, "Wake-on-LAN"}, {NETINFO, "Network info"}, {SUBNET, "Subnet calc"}};
     private static final int REQ_LOCATION = 3;
 
     private String tool = PING;
@@ -135,9 +136,12 @@ public class ToolsActivity extends Activity {
         output.setText("");
         switch (t) {
             case TRACE: traceForm(); break;
+            case MTR: mtrForm(); break;
             case PORTS: portsForm(); break;
+            case SNMPTOOL: snmpForm(); break;
             case WOL: wolForm(); break;
             case DNS: dnsForm(); break;
+            case DNSREC: dnsRecordsForm(); break;
             case NETINFO: netInfo(); break;
             case SUBNET: subnetForm(); break;
             default: pingForm(); break;
@@ -722,5 +726,172 @@ public class ToolsActivity extends Activity {
             if (i % 8 == 0 && i > 0) sb.append('.');
         }
         return sb.toString();
+    }
+
+    // ------------------------------------------------------------------ MTR
+
+    private void mtrForm() {
+        LinearLayout r = Ui.row(this);
+        final EditText host = field("Host or IP", initialHost != null ? initialHost : "8.8.8.8", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        r.addView(host, new LinearLayout.LayoutParams(0, Ui.dp(this, 46), 1f));
+        final EditText cycles = field("Cycles", "10", InputType.TYPE_CLASS_NUMBER);
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(Ui.dp(this, 64), Ui.dp(this, 46));
+        cp.leftMargin = Ui.dp(this, 8);
+        r.addView(cycles, cp);
+        runRow(r, new Runnable() {
+            @Override public void run() {
+                final String h = host.getText().toString().trim();
+                int n;
+                try { n = Integer.parseInt(cycles.getText().toString().trim()); } catch (NumberFormatException e) { n = 10; }
+                final int cyc = Math.max(1, Math.min(100, n));
+                startJob(new Runnable() {
+                    @Override public void run() { mtr(h, cyc); }
+                });
+            }
+        });
+        form.addView(r, Ui.matchWrap());
+        form.addView(hint("Combines traceroute with repeated pings to show per-hop packet loss and latency."));
+    }
+
+    private void mtr(String host, int cycles) {
+        String target;
+        try {
+            target = java.net.InetAddress.getByName(host).getHostAddress();
+        } catch (Exception e) {
+            print("Cannot resolve " + host);
+            return;
+        }
+        print("MTR to " + host + " (" + target + "), " + cycles + " cycles");
+        final java.util.List<String> hops = new java.util.ArrayList<>();
+        com.ahuva.ipfinder.core.Traceroute.run(target, 30, cancel, new com.ahuva.ipfinder.core.Traceroute.Listener() {
+            @Override public void onHop(int ttl, String ip, String name, double rttMs) {
+                while (hops.size() < ttl) hops.add(null);
+                hops.set(ttl - 1, ip);
+            }
+        });
+        if (cancel.get()) { print("Stopped."); return; }
+        int[] sent = new int[hops.size()], recv = new int[hops.size()];
+        double[] sum = new double[hops.size()], best = new double[hops.size()], worst = new double[hops.size()];
+        for (int i = 0; i < best.length; i++) best[i] = Double.MAX_VALUE;
+        for (int c = 0; c < cycles && !cancel.get(); c++) {
+            for (int i = 0; i < hops.size() && !cancel.get(); i++) {
+                String ip = hops.get(i);
+                if (ip == null) continue;
+                sent[i]++;
+                com.ahuva.ipfinder.core.Pinger.Reply rep = com.ahuva.ipfinder.core.Pinger.once(ip, 2, 0);
+                if (rep.ok && rep.rttMs >= 0) {
+                    recv[i]++;
+                    sum[i] += rep.rttMs;
+                    best[i] = Math.min(best[i], rep.rttMs);
+                    worst[i] = Math.max(worst[i], rep.rttMs);
+                }
+            }
+        }
+        print("");
+        print(String.format(Locale.US, "%-3s %-16s %6s %7s %7s %7s", "Hop", "Address", "Loss%", "Avg", "Best", "Wrst"));
+        for (int i = 0; i < hops.size(); i++) {
+            String ip = hops.get(i);
+            if (ip == null) { print(String.format(Locale.US, "%-3d %-16s %6s", i + 1, "*", "")); continue; }
+            double loss = sent[i] == 0 ? 0 : 100.0 * (sent[i] - recv[i]) / sent[i];
+            String avg = recv[i] > 0 ? String.format(Locale.US, "%.0f", sum[i] / recv[i]) : "-";
+            String bst = recv[i] > 0 ? String.format(Locale.US, "%.0f", best[i]) : "-";
+            String wst = recv[i] > 0 ? String.format(Locale.US, "%.0f", worst[i]) : "-";
+            print(String.format(Locale.US, "%-3d %-16s %5.0f%% %7s %7s %7s", i + 1, ip, loss, avg, bst, wst));
+        }
+        print(cancel.get() ? "Stopped." : "Done.");
+    }
+
+    // ------------------------------------------------------------------ SNMP
+
+    private void snmpForm() {
+        LinearLayout r = Ui.row(this);
+        final EditText host = field("Host or IP", defaultHost(), InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        r.addView(host, new LinearLayout.LayoutParams(0, Ui.dp(this, 46), 1f));
+        final EditText comm = field("Community", "public", InputType.TYPE_CLASS_TEXT);
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(Ui.dp(this, 96), Ui.dp(this, 46));
+        cp.leftMargin = Ui.dp(this, 8);
+        r.addView(comm, cp);
+        runRow(r, new Runnable() {
+            @Override public void run() {
+                final String h = host.getText().toString().trim();
+                final String community = comm.getText().toString().trim();
+                startJob(new Runnable() {
+                    @Override public void run() {
+                        print("SNMP GET " + h + " (community \"" + community + "\")…");
+                        com.ahuva.ipfinder.core.Snmp.Result res = com.ahuva.ipfinder.core.Snmp.audit(h, new String[]{community}, 1500);
+                        if (!res.responded) {
+                            print("No response (wrong community, SNMP disabled, or UDP 161 filtered).");
+                            return;
+                        }
+                        print("  sysDescr : " + (res.sysDescr != null ? res.sysDescr : "-"));
+                        print("  sysName  : " + (res.sysName != null ? res.sysName : "-"));
+                        if (community.equals("public") || community.equals("private"))
+                            print("\n⚠ Default community \"" + community + "\" is in use — anyone on the network can read this device. Change it.");
+                    }
+                });
+            }
+        });
+        form.addView(r, Ui.matchWrap());
+        form.addView(hint("Reads device info over SNMPv1. A reply to \"public\"/\"private\" means a default community string."));
+    }
+
+    // ------------------------------------------------------------------ DNS records
+
+    private void dnsRecordsForm() {
+        LinearLayout r = Ui.row(this);
+        final EditText host = field("Domain", initialHost != null ? initialHost : "example.com", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        r.addView(host, new LinearLayout.LayoutParams(0, Ui.dp(this, 46), 1f));
+        runRow(r, new Runnable() {
+            @Override public void run() {
+                final String h = host.getText().toString().trim();
+                startJob(new Runnable() {
+                    @Override public void run() { dnsRecords(h); }
+                });
+            }
+        });
+        form.addView(r, Ui.matchWrap());
+        form.addView(hint("Queries A, AAAA, MX, NS, TXT, CNAME and SRV records via your network's DNS."));
+    }
+
+    private void dnsRecords(String name) {
+        String server = null;
+        for (NetInfo.Iface f : NetInfo.interfaces(this)) {
+            if (!f.dns.isEmpty()) { server = f.dns.get(0); break; }
+            if (f.gateway != null) server = f.gateway;
+        }
+        if (server == null) server = "8.8.8.8";
+        print("DNS records for " + name + " (via " + server + ")");
+        int[][] types = {{com.ahuva.ipfinder.core.DnsPacket.TYPE_A, 0}, {28, 0}, {15, 0}, {2, 0}, {16, 0}, {5, 0}, {33, 0}};
+        String[] labels = {"A", "AAAA", "MX", "NS", "TXT", "CNAME", "SRV"};
+        for (int i = 0; i < types.length && !cancel.get(); i++) {
+            java.util.List<String> recs = dnsQuery(server, name, types[i][0], labels[i]);
+            if (recs.isEmpty()) continue;
+            for (String rec : recs) print(String.format(Locale.US, "  %-6s %s", labels[i], rec));
+        }
+        print(cancel.get() ? "Stopped." : "Done.");
+    }
+
+    private java.util.List<String> dnsQuery(String server, String name, int type, String label) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        java.net.DatagramSocket sock = null;
+        try {
+            sock = new java.net.DatagramSocket();
+            sock.setSoTimeout(1500);
+            byte[] q = com.ahuva.ipfinder.core.DnsPacket.query((int) (System.nanoTime() & 0xFFFF), name, type, false, true);
+            java.net.InetAddress srv = java.net.InetAddress.getByName(server);
+            sock.send(new java.net.DatagramPacket(q, q.length, srv, 53));
+            byte[] rx = new byte[4096];
+            java.net.DatagramPacket in = new java.net.DatagramPacket(rx, rx.length);
+            sock.receive(in);
+            com.ahuva.ipfinder.core.DnsPacket.Message m = com.ahuva.ipfinder.core.DnsPacket.parse(in.getData(), in.getLength());
+            for (com.ahuva.ipfinder.core.DnsPacket.Record rec : m.records) {
+                if (rec.type != type || rec.data == null || rec.data.isEmpty()) continue;
+                out.add(rec.port > 0 ? rec.data + ":" + rec.port : rec.data);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (sock != null) sock.close();
+        }
+        return out;
     }
 }

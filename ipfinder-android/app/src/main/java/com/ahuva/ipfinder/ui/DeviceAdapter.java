@@ -42,7 +42,7 @@ public class DeviceAdapter extends BaseAdapter {
     @Override public boolean hasStableIds() { return true; }
 
     private static final class Holder {
-        TextView avatar, dot, title, line1, line2, services, rtt, badge;
+        TextView avatar, dot, title, line1, line2, services, rtt, badge, risk;
     }
 
     @Override public View getView(int pos, View convert, ViewGroup parent) {
@@ -98,10 +98,15 @@ public class DeviceAdapter extends BaseAdapter {
         h.rtt = Ui.text(c, "", 12, Ui.textSecondary(c), false);
         h.badge = Ui.text(c, "", 11, 0xFFFFFFFF, true);
         h.badge.setPadding(Ui.dp(c, 6), Ui.dp(c, 1), Ui.dp(c, 6), Ui.dp(c, 1));
+        h.risk = Ui.text(c, "", 11, 0xFFFFFFFF, true);
+        h.risk.setPadding(Ui.dp(c, 6), Ui.dp(c, 1), Ui.dp(c, 6), Ui.dp(c, 1));
         right.addView(h.rtt, Ui.wrap());
         LinearLayout.LayoutParams bl = Ui.wrap();
         bl.topMargin = Ui.dp(c, 4);
         right.addView(h.badge, bl);
+        LinearLayout.LayoutParams rl = Ui.wrap();
+        rl.topMargin = Ui.dp(c, 4);
+        right.addView(h.risk, rl);
         row.addView(right, Ui.wrap());
         return row;
     }
@@ -152,6 +157,14 @@ public class DeviceAdapter extends BaseAdapter {
                 h.badge.setVisibility(View.VISIBLE);
             } else {
                 h.badge.setVisibility(View.GONE);
+            }
+            com.ahuva.ipfinder.core.Severity worst = d.worstSeverity();
+            if (worst != null) {
+                h.risk.setText("⚠ " + d.findings.size());
+                h.risk.setBackground(Ui.round(worst.color, Ui.dp(c, 6)));
+                h.risk.setVisibility(View.VISIBLE);
+            } else {
+                h.risk.setVisibility(View.GONE);
             }
             h.title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         }
